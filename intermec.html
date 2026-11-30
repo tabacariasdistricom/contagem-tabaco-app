@@ -36,6 +36,12 @@ header h1{font-size:1.05rem;margin:0 0 8px;font-weight:650}
 .res{padding:0 16px}
 .res button{display:block;width:100%;text-align:left;min-height:48px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:8px 12px;margin:6px 0;font:inherit}
 .res small{color:var(--muted)}
+#tabs{display:flex;gap:6px;padding:6px 16px 0}
+#tabs button{flex:1;min-height:36px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;font:inherit;font-weight:700}
+#tabs button[aria-pressed="true"]{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
+#lst{padding:6px 16px 0}
+#lst select{width:100%;min-height:40px}
+#lst h3{margin:8px 0 0;font-size:.85rem;color:var(--muted)}
 .sel{margin:8px 16px;background:var(--card);border:2px solid var(--brand);border-radius:14px;padding:12px}
 .sel h2{margin:0;font-size:1.1rem;overflow-wrap:anywhere}
 .sel .meta{color:var(--muted);font-size:.85rem;margin:2px 0 10px}
@@ -94,7 +100,7 @@ video{width:100%;border-radius:12px;background:#000;max-height:60vh}
     </select>
     <input id="data" type="date" aria-label="Data da contagem">
     <input id="func" placeholder="Funcionária" maxlength="40" autocapitalize="characters" aria-label="Funcionária">
-    <input id="leitura" inputmode="none" enterkeyhint="enter" autocomplete="off" autocapitalize="off" placeholder="Código ou nome" aria-label="Código de barras, código do produto ou nome">
+    <input id="leitura" inputmode="none" enterkeyhint="enter" autocomplete="off" autocapitalize="off" placeholder="Código ou nome (#cód. produto)" aria-label="Código de barras, código do produto ou nome; com # procura só pelo código do produto">
   </div>
 </header>
 <div class="aviso" id="aviso"></div>
@@ -116,7 +122,17 @@ video{width:100%;border-radius:12px;background:#000;max-height:60vh}
   </div>
 </section>
 
-<main>
+<nav id="tabs" hidden>
+  <button id="t-cont" aria-pressed="true">Contagem</button>
+  <button id="t-lista" aria-pressed="false">Listagem <span id="t-n"></span></button>
+</nav>
+<section id="lst" hidden>
+  <select id="l-sel" aria-label="Listagem para contar"></select>
+  <h3 id="l-n"></h3>
+  <div class="res" id="l-por"></div>
+</section>
+
+<main id="main">
   <h3>Contados <span id="n-cont"></span></h3>
   <div id="lista"></div>
 </main>
@@ -198,6 +214,43 @@ async function carregarCatalogo(){
   }
 }
 
+// listagens para contar (listagens.json, opcional): só códigos de barras por loja; a app vai buscar o nome ao catálogo.
+// Sem stocks nem custos (o repositório é público). Formato: {"gerada":"aaaa-mm-dd","listas":[{"nome":"…","loja":2,"cbs":["5606…"]}]}
+let listagens = [], vista = ler("tab:vista", "c");   // vista: "c" contagem, "l" listagem
+async function carregarListagens(){
+  let j;
+  try { const r = await fetch("listagens.json?x=" + Date.now()); if (!r.ok) throw 0; j = await r.json(); guardar("tab:listagens", j); }
+  catch(e){ j = ler("tab:listagens", null); }
+  listagens = j && Array.isArray(j.listas) ? j.listas : [];
+}
+function desenharListas(){
+  const lojaN = Number(estado.loja), minhas = listagens.filter(l => Number(l.loja) === lojaN && Array.isArray(l.cbs));
+  $("tabs").hidden = !minhas.length;                 // sem listagens para esta loja: ecrã como sempre
+  if (!minhas.length) vista = "c";
+  $("lst").hidden = vista !== "l" || !minhas.length; $("main").hidden = vista === "l" && minhas.length > 0;
+  $("t-cont").setAttribute("aria-pressed", String(vista !== "l")); $("t-lista").setAttribute("aria-pressed", String(vista === "l"));
+  if (!minhas.length) return;
+  const sel = $("l-sel"), chave = "tab:lista:" + lojaN, atual = ler(chave, "");
+  sel.replaceChildren(new Option("Listagem para contar: nenhuma", ""), ...minhas.map(l => new Option(`${l.nome} (${l.cbs.length})`, l.nome)));
+  sel.value = minhas.some(l => l.nome === atual) ? atual : "";
+  const l = minhas.find(x => x.nome === sel.value);
+  if (!l){ $("l-n").textContent = ""; $("l-por").innerHTML = ""; $("t-n").textContent = ""; return; }
+  const por = [], semArtigo = [];
+  for (const c of l.cbs){ const a = indice.get(cb(c)); if (!a) semArtigo.push(c); else if (!estado.linhas[a.c]) por.push(a); }
+  $("t-n").textContent = `(${por.length})`;
+  $("l-n").textContent = `Por contar: ${por.length} de ${l.cbs.length}` + (semArtigo.length ? ` · ${semArtigo.length} fora do catálogo` : "");
+  $("l-por").innerHTML = por.length ? por.map(a => `<button data-c="${esc(a.c)}"><b class="cod">${esc(a.c)}</b> ${esc(a.d)}<br><small>${esc(a.s)}</small></button>`).join("")
+    : '<div class="vazio">Tudo contado nesta listagem.</div>';
+}
+const mudarVista = v => { vista = v; guardar("tab:vista", v); desenharListas(); };
+$("t-cont").addEventListener("click", () => mudarVista("c"));
+$("t-lista").addEventListener("click", () => mudarVista("l"));
+$("l-sel").addEventListener("change", e => { guardar("tab:lista:" + Number(estado.loja), e.target.value); desenharListas(); });
+$("l-por").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  escolher(artigos().find(a => String(a.c) === b.dataset.c));
+});
+
 // lista de funcionárias (funcionarias.json, opcional): troca o campo de texto por uma lista de escolha
 async function carregarFuncionarias(){
   let nomes;
@@ -243,8 +296,17 @@ function abrir(loja, data){
 // vivo: a escrever (só mostra a lista, não escolhe nada)
 function procurar(txt, vivo){
   txt = txt.trim(); if (!txt) return;
+  let porCod = null;   // «#1050»: só pelo código do produto, a começar por…
+  if (txt[0] === "#"){
+    const q = txt.slice(1).trim().toLowerCase();
+    if (!q) return void ($("res").innerHTML = '<div class="vazio">Escreve o código do produto a seguir ao #.</div>');
+    porCod = artigos().filter(a => String(a.c).toLowerCase().startsWith(q));
+    const exato = porCod.find(a => String(a.c).toLowerCase() === q);
+    if (!vivo && (exato || porCod.length === 1)){ bip(true); $("res").innerHTML = ""; return escolher(exato || porCod[0]); }
+    if (!porCod.length && !vivo) bip(false);
+  }
   const k = cb(txt);
-  if (/^\d+$/.test(txt.replace(/\s/g, "")) && !vivo){
+  if (!porCod && /^\d+$/.test(txt.replace(/\s/g, "")) && !vivo){
     const a = (k.length >= 6 && indice.get(k)) || artigos().find(x => String(x.c) === k);
     if (a){ bip(true); $("res").innerHTML = ""; return escolher(a); }
     if (k.length >= 6){
@@ -255,7 +317,7 @@ function procurar(txt, vivo){
     }
   }
   const palavras = norm(txt).split(/\s+/);
-  const r = artigos().filter(a => { const n = norm(a.c + " " + a.d + " " + a.s); return palavras.every(p => n.includes(p)); }).slice(0, 25);
+  const r = (porCod || artigos().filter(a => { const n = norm(a.c + " " + a.d + " " + a.s); return palavras.every(p => n.includes(p)); })).slice(0, 25);
   $("res").innerHTML = r.length ? r.map(a => `<button data-c="${esc(a.c)}"><b class="cod">${esc(a.c)}</b> ${esc(a.d)}<br><small>${esc(a.s)} · ${eur(a.p)}${estado.linhas[a.c] ? " · contado: " + estado.linhas[a.c].q : ""}</small></button>`).join("")
     : '<div class="vazio">Nenhum artigo encontrado.</div>';
 }
@@ -266,7 +328,7 @@ $("res").addEventListener("click", e => {
 $("leitura").addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); procurar(e.target.value); } });
 $("leitura").addEventListener("input", e => {
   const v = e.target.value.trim();
-  if (/^\d{6,}$/.test(v) || !v) $("res").innerHTML = ""; else procurar(v, true);
+  if (/^\d{8,}$/.test(v) || !v) $("res").innerHTML = ""; else procurar(v, true);
 });
 
 // ---- artigo selecionado: escrever a quantidade ----
@@ -293,15 +355,26 @@ function desfazer(){
 }
 function aplicarVolumes(n){
   if (!sel) return;
-  n = n == null ? num($("s-vol").value) : n; const m = num($("s-mpv").value);
+  if (n == null){   // botão «+ Volumes»: soma os volumes (e a quantidade, se também estiver escrita)
+    if (!num($("s-vol").value) || !num($("s-mpv").value)) return toast("Escreve os volumes e os maços por volume.");
+    return aplicar(true);
+  }
+  const m = num($("s-mpv").value);
   if (!n || !m) return toast("Escreve os volumes e os maços por volume.");
   guardar(`tab:mpv:${estado.loja}:${sel.c}`, m);
   aplicar(true, n * m);
 }
 function aplicar(somar, forcado){
   if (!sel) return;
-  const txt = $("s-qtd").value.trim(), q = forcado != null ? forcado : (txt === "" ? 1 : num(txt));
-  if (forcado == null && txt !== "" && !q && !(txt === "0" && !somar)) return toast("Escreve uma quantidade.");
+  // Volumes escritos (volumes × maços) entram sempre no total: 5 maços + 1 × 10 = 15
+  let vol = 0;
+  if (forcado == null && $("s-vol").value.trim() !== ""){
+    const nv = num($("s-vol").value), m = num($("s-mpv").value);
+    if (!nv || !m) return toast("Escreve os volumes e os maços por volume.");
+    guardar(`tab:mpv:${estado.loja}:${sel.c}`, m); vol = nv * m;
+  }
+  const txt = $("s-qtd").value.trim(), base = txt === "" ? (vol ? 0 : 1) : num(txt), q = forcado != null ? forcado : base + vol;
+  if (forcado == null && txt !== "" && !base && !vol && !(txt === "0" && !somar)) return toast("Escreve uma quantidade.");
   if (q > 500 && !confirm(`${q} maços de ${sel.d}. Está certo?`)) return;
   const l = estado.linhas[sel.c] = estado.linhas[sel.c] || {q:0};
   registar(sel.c, l.q);
@@ -330,7 +403,7 @@ function desenhar(){
     `<button class="x" aria-label="Remover">✕</button></div>`).join("") : '<div class="vazio">Ainda não há nada contado. Lê o primeiro código de barras.</div>';
   $("n-cont").textContent = itens.length ? `(${itens.length})` : "";
   $("b-desfazer").disabled = !(estado.hist && estado.hist.length);
-  rotuloCopia(); totais(itens);
+  rotuloCopia(); totais(itens); desenharListas();
 }
 function totais(itens){
   let q = 0, v = 0;
@@ -542,7 +615,7 @@ $("b-limpar").addEventListener("click", () => {
 });
 
 (async function(){
-  await carregarCatalogo();
+  await carregarCatalogo(); await carregarListagens();
   const p = ler("tab:sel", null);  // o artigo que estava aberto, antes de abrir() o limpar
   abrir(ler("tab:ultimo", {loja: 3}).loja || 3, hoje());
   await carregarFuncionarias();
