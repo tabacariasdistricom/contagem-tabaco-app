@@ -230,7 +230,8 @@ function desenharListas(){
   $("lst").hidden = vista !== "l" || !minhas.length; $("main").hidden = vista === "l" && minhas.length > 0;
   $("t-cont").setAttribute("aria-pressed", String(vista !== "l")); $("t-lista").setAttribute("aria-pressed", String(vista === "l"));
   if (!minhas.length) return;
-  const sel = $("l-sel"), chave = "tab:lista:" + lojaN, atual = ler(chave, "");
+  const sel = $("l-sel"), chave = "tab:lista:" + lojaN, guardada = ler(chave, null);
+  const atual = guardada === null ? minhas[minhas.length - 1].nome : guardada;   // sem escolha anterior: a mais recente
   sel.replaceChildren(new Option("Listagem para contar: nenhuma", ""), ...minhas.map(l => new Option(`${l.nome} (${l.cbs.length})`, l.nome)));
   sel.value = minhas.some(l => l.nome === atual) ? atual : "";
   const l = minhas.find(x => x.nome === sel.value);
